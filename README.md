@@ -9,6 +9,7 @@
   <img alt="Windows and macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-005aff">
   <img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-005aff">
   <a href="https://modelcontextprotocol.io"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-005aff"></a>
+  <a href="https://glama.ai/mcp/servers/pri-te-sh/anycubic-slicer-mcp"><img alt="Glama score for anycubic-slicer-mcp" src="https://glama.ai/mcp/servers/pri-te-sh/anycubic-slicer-mcp/badges/score.svg"></a>
   <a href="https://github.com/pri-te-sh/anycubic-slicer-mcp/blob/main/LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-005aff"></a>
   <a href="https://github.com/pri-te-sh/anycubic-slicer-mcp/blob/main/CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-005aff"></a>
 </p>
