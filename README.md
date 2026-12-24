@@ -93,6 +93,7 @@ A Kobra X runs either in LAN mode or on Anycubic Cloud, not both: with LAN mode 
 **LAN mode** (printer screen: Settings > Network > LAN Mode). The server talks to the printer directly over your network, using the protocol the community has documented for the Kobra X, S1 and Kobra 3 family. No Anycubic account is involved.
 
 - `printer_status` reports the state, the job's progress and time left, nozzle and bed temperatures against their targets, the filament in each slot, how the last print ended, and any error code with Anycubic's meaning and a link to the fix.
+- `printer_files` lists the print files stored on the printer.
 - `printer_camera_snapshot` takes a photo with the built-in camera so the agent can look at the bed.
 - `send_print` uploads a sliced `.gcode.3mf` and starts it. First it shows what will happen: the file's time and weight, which slot each filament comes from, and whether the printer is idle and is the model the file was sliced for. It refuses a filament that doesn't match the slot's material.
 - `control_print` pauses, resumes or stops the current print.
@@ -254,6 +255,7 @@ uv tool uninstall anycubic-slicer-mcp
 | | `optimize_multicolor` | Measures and reduces colour-change waste |
 | Printer (LAN mode) | `find_printers` | Finds Anycubic printers on your network and whether LAN mode is on |
 | | `printer_status` | State, job, temperatures, errors explained, loaded filament and ACE slots |
+| | `printer_files` | Print files stored on the printer, newest first |
 | | `printer_camera_snapshot` | One photo from the printer's camera (needs ffmpeg) |
 | | `send_print` | Uploads a sliced file and starts it, after you confirm |
 | | `control_print` | Pause, resume or stop the current print, after you confirm |

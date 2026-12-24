@@ -692,6 +692,44 @@ def status(host: str, wait_seconds: float = 8.0) -> dict:
         return st.summary(host, link.c.model)
 
 
+# ------------------------------------------------------------------ stored files
+def files(host: str, search: str | None = None, limit: int = 50) -> dict:
+    """Files in the printer's own storage, newest first. Some models page the list, others send it whole."""
+    with open_link(host) as link:
+        records, page, pages = [], 1, 1
+        while page <= pages and page <= 20:
+            n = len(link.messages)
+            link.send("file", "listLocal", {"path": "/", "keyword": "", "page_num": page, "page_size": 100})
+
+            def replies():
+                return [m for t, m in link.messages[n:] if msg_type(t, m) == "file" and m.get("action") == "listLocal"]
+
+            link.wait_for(lambda msgs: bool(replies()), 10.0)
+            got = replies()
+            if not got:
+                raise PrinterError("The printer didn't answer with its file list within 10 s. Try again.")
+            data = got[-1].get("data")
+            if got[-1].get("code") not in (200, None) or not isinstance(data, dict):
+                raise PrinterError(f"The printer refused to list its files (code {got[-1].get('code')}: {got[-1].get('msg')}).")
+            records += [r for r in data.get("records") or [] if isinstance(r, dict)]
+            pages = data["pages"] if isinstance(data.get("pages"), int) else 1
+            page += 1
+    # The Kobra X sends them in no useful order, so sort before the limit cuts the list.
+    records.sort(key=lambda r: r["timestamp"] if isinstance(r.get("timestamp"), (int, float)) else 0, reverse=True)
+    rows = []
+    for r in records:
+        name = str(r.get("filename") or "")
+        if not name or (search and search.lower() not in name.lower()):
+            continue
+        ts, size = r.get("timestamp"), r.get("size")
+        rows.append({k: v for k, v in {
+            "name": name, "folder": True if r.get("is_dir") else None,
+            "size_mb": round(size / 2**20, 2) if isinstance(size, (int, float)) and not r.get("is_dir") else None,
+            "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(ts / 1000)) if isinstance(ts, (int, float)) and ts > 0 else None,
+            "plates": r.get("plate_number") or None}.items() if v is not None})
+    return {"count": len(rows), "files": rows[:limit], "truncated": len(rows) > limit}
+
+
 # ------------------------------------------------------------------ pause / resume / stop
 EXPECT = {"pause": {"pausing", "paused"}, "resume": {"resuming", "printing"}, "stop": {"stopping", "stoped", "stopped"}}
 ALLOWED_FROM = {"pause": {"printing", "running", "preheating", "auto_leveling", "resuming"},

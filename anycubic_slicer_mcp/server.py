@@ -901,6 +901,23 @@ def printer_status(
     return out
 
 
+@mcp.tool(title="Files on the printer", annotations=_ann("Files on the printer", read_only=True, open_world=True))
+@threaded
+@_lan
+def printer_files(
+    search: Annotated[str | None, Field(description="Only files whose name contains this text, ignoring case.")] = None,
+    limit: Annotated[int, Field(description="Most files to return, 1 to 500.")] = 50,
+    host: PrinterHost = None,
+) -> dict:
+    """List the print files in the printer's own storage over its LAN mode, newest first.
+
+    Use it to check whether a file is already on the printer or what was printed lately. Returns count, files (name,
+    size_mb, modified in this computer's time, plates) and truncated. Read-only: it can't start, copy or delete them."""
+    _bounded("limit", limit, 1, 500)
+    h = lan.resolve_host(host)
+    return lan.files(h, search, limit)
+
+
 @mcp.tool(title="Printer camera snapshot", annotations=_ann("Printer camera snapshot", open_world=True))
 @threaded
 @_lan

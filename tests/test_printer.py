@@ -218,3 +218,57 @@ def test_printer_host_is_remembered_without_secrets(tmp_path, monkeypatch):
 def test_request_urls_are_not_logged():
     import logging
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+class FilesLink(FakeLink):
+    """Answers file/listLocal with the given reply bodies, one per page asked for."""
+
+    def __init__(self, *replies):
+        super().__init__([])
+        self.replies = replies
+
+    def send(self, type_, action, data=None):
+        super().send(type_, action, data)
+        if self.replies:
+            self.messages.append((T + "/file/report", {"type": "file", "action": "listLocal", "state": "done",
+                                                        "code": 200, **self.replies[data["page_num"] - 1]}))
+
+
+def _record(name, size=2**20, **extra):
+    return {"is_dir": False, "filename": name, "timestamp": 1797739963516, "size": size, "plate_number": 1, **extra}
+
+
+def test_files_are_listed_filtered_and_limited(monkeypatch):
+    # shape of a real Kobra S1 (firmware 2.7.2.7) reply: the whole list at once, no paging fields
+    link = FilesLink({"data": {"list_mode": 0, "records": [_record("cube.gcode.3mf", 39029), _record("Hook.gcode.3mf"),
+                                                           _record("hook 2.gcode.3mf")]}})
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: link)
+    out = lan.files("192.168.1.84")
+    assert out["count"] == 3 and out["truncated"] is False
+    assert out["files"][0]["name"] == "cube.gcode.3mf" and out["files"][0]["size_mb"] == 0.04
+    assert out["files"][0]["modified"].startswith("2026-12-")
+    out = lan.files("192.168.1.84", search="hook", limit=1)
+    assert out["count"] == 2 and out["truncated"] is True and [f["name"] for f in out["files"]] == ["Hook.gcode.3mf"]
+    assert {s[:2] for s in link.sent} == {("file", "listLocal")}
+
+
+def test_files_are_newest_first_whatever_the_printer_sends(monkeypatch):
+    day = 86_400_000
+    link = FilesLink({"data": {"records": [_record("old.gcode", timestamp=day), _record("undated.gcode", timestamp=None),
+                                           _record("new.gcode", timestamp=3 * day)], "pages": 2}},
+                     {"data": {"records": [_record("middle.gcode", timestamp=2 * day)], "pages": 2}})
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: link)
+    assert [f["name"] for f in lan.files("192.168.1.84")["files"]] == ["new.gcode", "middle.gcode", "old.gcode", "undated.gcode"]
+    assert [f["name"] for f in lan.files("192.168.1.84", limit=1)["files"]] == ["new.gcode"]
+
+
+def test_files_reads_every_page_and_reports_refusals(monkeypatch):
+    link = FilesLink({"data": {"records": [_record("a.gcode")], "pages": 2}}, {"data": {"records": [_record("b.gcode")], "pages": 2}})
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: link)
+    assert [f["name"] for f in lan.files("192.168.1.84")["files"]] == ["a.gcode", "b.gcode"]
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: FilesLink({"code": 10112, "msg": "x", "data": None}))
+    with pytest.raises(lan.PrinterError, match="10112"):
+        lan.files("192.168.1.84")
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: FilesLink())
+    with pytest.raises(lan.PrinterError, match="didn't answer"):
+        lan.files("192.168.1.84")
