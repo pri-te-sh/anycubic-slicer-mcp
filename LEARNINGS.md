@@ -52,7 +52,9 @@ Notes from building and running anycubic-slicer-mcp against a real Kobra X (firm
 1. An HTTP multipart POST to the `fileUploadurl` from the `info` report (port 18910, with a one-time `s=` token): a `filename` field, a `gcode` file part and an `X-File-Length` header.
 2. A `print/start` message with `taskid "-1"`, `filepath "/"` (the name goes only in `filename`; `"/name"` ends the job with 10111), and `ams_settings.ams_box_mapping` (0-based `ams_index`).
 
-**The start message depends on the model.** A Kobra X (2.0.2.8) refused the short message above with 10301 and accepted the one the slicer window sends, which adds `url`, `md5`, `filesize` and a full `task_settings`. A Kobra S1 (2.7.2.7) prints from the short one, and answers the long one with 10110. `send_print` picks by model id.
+**The start message depends on the model.** A Kobra X (2.0.2.8) refused the short message above with 10301 and accepted the one the slicer window sends, which adds `url`, `md5`, `filesize` and a full `task_settings`. A Kobra S1 (2.7.2.7) prints from the short one, and answers the long one with 10110. `send_print` picks by model id. On 2.0.3.0 a Kobra X took the full message at the first try and printed the part to the end; the short one wasn't tried there.
+
+**A good start can be followed by `done`.** Right after that start the printer reported `printing`, `hotbed_heating`, `nozzle_heating` and then `done` three times, while the new job kept heating. Looking only at the last state would call that a failed start, so any start state counts unless the job then fails or stops.
 
 Some firmware wants the slicer topic instead of the web topic, so retry there only after error 10110. These details are community-documented: see the Nino6689/anycubic-lan and printer-protocol-orchard notes. Code from GPL projects was never copied.
 

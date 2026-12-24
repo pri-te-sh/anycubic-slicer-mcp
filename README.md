@@ -104,11 +104,11 @@ A Kobra X runs either in LAN mode or on Anycubic Cloud, not both: with LAN mode 
 
 Starting, pausing, resuming and stopping always go in two steps: the tool previews what it will do, the agent asks you, and it acts only after you say yes in the chat.
 
-Tested on a Kobra X with firmware 2.0.2.8 and Anycubic Slicer Next 2.0.0.3 on macOS:
+Tested on a Kobra X with firmware 2.0.2.8 and 2.0.3.0, and Anycubic Slicer Next 2.0.0.3 and 2.0.0.7, on macOS:
 
 | | Tested on the real printer | Not yet tested on the real printer |
 |---|---|---|
-| LAN mode | finding it, status, camera, the `send_print` preview, refusing PETG into a PLA slot, refusing to pause an idle printer | the actual upload and start; pause, resume and stop (tested against a simulated printer) |
+| LAN mode | finding it, status, camera, the `send_print` preview, refusing PETG into a PLA slot, uploading and starting a one-filament test part and following it to the end, refusing to pause an idle printer | starting a multi-colour print; pause, resume and stop (tested against a simulated printer) |
 | Anycubic Cloud | reading a live print from the Workbench, the camera, reading the Start Print dialog, refusing to start while the printer is busy, starting a first-layer test and following it through download, levelling and printing to the end | pausing or ending from the Workbench |
 
 ### Drive the slicer window
