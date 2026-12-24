@@ -144,9 +144,9 @@ class Slicer:
                 bed_type: str | None = None, colours: list[str] | None = None) -> tuple[dict, dict]:
         lib = self.library
         cfg = {
-            "machine": flatten_for_cli(lib.resolve("machine", chosen["printer"])),
-            "process": flatten_for_cli(lib.resolve("process", chosen["process"])),
-            "filament": [flatten_for_cli(lib.resolve("filament", f)) for f in chosen["filaments"]],
+            "machine": flatten_for_cli(lib.resolve("machine", chosen["printer"]), "machine"),
+            "process": flatten_for_cli(lib.resolve("process", chosen["process"]), "process"),
+            "filament": [flatten_for_cli(lib.resolve("filament", f), "filament") for f in chosen["filaments"]],
         }
         # The command-line slicer only accepts a process/filament whose compatible_printers names this
         # printer (or the system printer it derives from); list them so any choice is accepted.
