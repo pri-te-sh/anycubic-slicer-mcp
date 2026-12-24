@@ -831,6 +831,9 @@ START_STATES = {"init", "checking", "downloading", "preheating", "auto_leveling"
                 "nozzle_heating", "ace_filament_feeding", "nozzle_purging", "nozzle_wiping",
                 "z_offset_calibrating", "frequency_sweeping"}
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+# The Kobra X can refuse the short print/start message with 10301; it takes the one the slicer window sends, with the file
+# size, MD5 and full task_settings. The Kobra S1 is the other way round: it answers that long one with 10110.
+FULL_START_MODELS = {"20030"}
 
 
 def read_job_file(path: Path) -> dict:
@@ -927,12 +930,36 @@ def upload_job(url: str, path: Path, timeout: float = 300.0) -> str:
 
 
 def _start_payload(filename: str, mapping: list[dict], colours: dict[int, str]) -> dict:
+    """The short print/start message, for the Kobra S1 and every model not in FULL_START_MODELS."""
     return {"taskid": "-1", "filename": filename, "filepath": "/", "filetype": 1, "project_type": 1,
             "file_key": "", "file_name": "", "task_settings": {"ai_detect": 0, "camera_timelapse": 0},
             "ams_settings": {"use_ams": True, "ams_box_mapping": [
                 {"paint_index": m["filament"] - 1, "ams_index": m["slot"] - 1,
                  "paint_color": _rgb(colours.get(m["filament"])), "ams_color": _rgb(m.get("slot_colour")),
                  "material_type": m["material"]} for m in mapping]}}
+
+
+def _full_start_payload(filename: str, mapping: list[dict], colours: dict[int, str], size: int, md5: str) -> dict:
+    """The print/start message Anycubic Slicer Next sends, for FULL_START_MODELS. Colours carry an alpha value here."""
+    off = {"status": 0, "count": 0, "type": 32, "mode": 0}
+    return {"taskid": "-1", "url": "", "filename": filename, "md5": md5, "filepath": None, "filetype": 1,
+            "project_type": 1, "filesize": size,
+            "ams_settings": {"use_ams": True, "padding1": 0, "padding2": 0, "padding3": 0, "ams_box_mapping": [
+                {"paint_index": m["filament"] - 1, "ams_index": m["slot"] - 1,
+                 "paint_color": [*_rgb(colours.get(m["filament"])), 255], "ams_color": [*_rgb(m.get("slot_colour")), 255],
+                 "material_type": m["material"]} for m in mapping]},
+            "task_settings": {"auto_leveling": 1, "vibration_compensation": 0, "flow_calibration": 0, "dry_mode": 0,
+                              "ai_settings": dict(off), "timelapse": dict(off),
+                              "drying_settings": {"status": 0, "target_temp": 0, "duration": 0, "remain_time": 0},
+                              "model_objects_skip_parts": []}}
+
+
+def _md5(path: Path) -> str:
+    digest = hashlib.md5(usedforsecurity=False)
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def send_job(host: str, path: Path, slots: list[int] | None, confirm: bool) -> dict:
@@ -972,9 +999,13 @@ def send_job(host: str, path: Path, slots: list[int] | None, confirm: bool) -> d
             raise PrinterError("The printer didn't report an upload address. Check that LAN mode is on and try again.")
         stored = upload_job(url, path)
         colours = {f["index"] + 1: f["colour"] for f in job["filaments"]}
-        payload = _start_payload(stored, mapping, colours)
+        short = _start_payload(stored, mapping, colours)
+        attempts = [("web", short), ("slicer", short)]
+        if link.c.model_id in FULL_START_MODELS:
+            attempts = [("slicer", _full_start_payload(stored, mapping, colours, path.stat().st_size, _md5(path))),
+                        ("web", short)]
         result: dict = {}
-        for role in ("web", "slicer"):
+        for role, payload in attempts:
             n = len(link.messages)
             link.send("print", "start", payload, role=role)
             link.wait_for(lambda msgs: any(msg_type(t, m) == "print" and (str(m.get("state")) in START_STATES or
@@ -985,11 +1016,13 @@ def send_job(host: str, path: Path, slots: list[int] | None, confirm: bool) -> d
                 fresh.feed(topic, msg)
             states = [str(m.get("state")) for t, m in link.messages[n:] if msg_type(t, m) == "print"]
             errors = sorted(fresh.errors.values(), key=lambda e: e["code"])
-            started = bool(states) and states[-1] in START_STATES and not errors
+            # A late report on the previous job ("done") can arrive after the start, so any start state counts unless
+            # the job then failed or was stopped.
+            started = (any(s in START_STATES for s in states) and states[-1] not in ("failed", "stoped") and not errors)
             result = {"started": started, **preview, "uploaded_as": stored, "topic": role,
                       "printer_states": states[-6:], "errors": errors}
             if started or not any(e["code"] == 10110 for e in errors):
-                break  # only retry on the other topic when the printer said the message itself was invalid
+                break  # only try the next message when the printer said this one was invalid
         if not result.get("started"):
             result["note"] = ("The printer didn't confirm the start. Check printer_status and the printer's screen "
                               "before trying again; the file is already on the printer.")

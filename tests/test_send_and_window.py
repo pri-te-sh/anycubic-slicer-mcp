@@ -1,4 +1,5 @@
 """Sending a print (against a fake printer) and the slicer-window helpers that don't need a screen."""
+import hashlib
 import json
 import zipfile
 
@@ -62,12 +63,25 @@ def test_upload_url_is_pinned_and_start_payload_matches_the_protocol():
     assert p["taskid"] == "-1" and p["filepath"] == "/" and p["filename"] == "part.gcode.3mf"  # "/name" ends in 10111
     assert p["ams_settings"]["ams_box_mapping"] == [{"paint_index": 0, "ams_index": 3, "paint_color": [239, 240, 241],
                                                      "ams_color": [239, 240, 241], "material_type": "PETG"}]
+    assert not {"url", "md5", "filesize"} & p.keys()  # the Kobra S1 answers these with 10110
+
+
+def test_full_start_payload_matches_the_slicer_window():
+    m, _ = lan.plan_slots([{"index": 0, "type": "PETG", "colour": "#EFF0F1"}], BOX, None)
+    p = lan._full_start_payload("part.gcode.3mf", m, {1: "#EFF0F1"}, 188000, "ab" * 16)
+    assert set(p) == {"taskid", "url", "filename", "md5", "filepath", "filetype", "project_type", "filesize", "ams_settings",
+                      "task_settings"}
+    assert p["filesize"] == 188000 and p["md5"] == "ab" * 16 and p["filepath"] is None
+    assert p["ams_settings"]["ams_box_mapping"] == [{"paint_index": 0, "ams_index": 3, "paint_color": [239, 240, 241, 255],
+                                                     "ams_color": [239, 240, 241, 255], "material_type": "PETG"}]
+    assert set(p["task_settings"]) == {"auto_leveling", "vibration_compensation", "flow_calibration", "dry_mode", "ai_settings",
+                                       "timelapse", "drying_settings", "model_objects_skip_parts"}
 
 
 class SendLink(FakeLink):
-    """An idle (or busy) Kobra X that answers print/start with the given states."""
+    """An idle (or busy) printer, a Kobra X unless told otherwise, that answers print/start with the given states."""
 
-    def __init__(self, busy=False, start_states=("preheating", "printing"), code=200):
+    def __init__(self, busy=False, start_states=("preheating", "printing"), code=200, model=("20030", "Kobra X")):
         msgs = [
             (T + "/info/report", {"type": "info", "data": {
                 "state": "busy" if busy else "free", "project": {"taskid": "1"} if busy else None,
@@ -76,6 +90,7 @@ class SendLink(FakeLink):
                 {"id": -1, "loaded_slot": -1, "slots": [{"index": 3, "type": "PETG", "color": [239, 240, 241], "status": 5}]}]}}),
         ]
         super().__init__(msgs)
+        self.c.model_id, self.c.model = model
         self.start_states, self.code = start_states, code
 
     def send(self, type_, action, data=None, role="web"):
@@ -96,7 +111,26 @@ def test_send_previews_then_uploads_and_starts(tmp_path, monkeypatch):
     assert not uploads and not any(s[1] == "start" for s in link.sent)
     done = lan.send_job("192.168.1.84", f, None, confirm=True)
     assert done["started"] is True and uploads == ["http://192.168.1.84:18910/gcode_upload?s=tok"]
-    assert [s[3] for s in link.sent if s[1] == "start"] == ["web"]
+    (_, _, payload, role), = [s for s in link.sent if s[1] == "start"]
+    assert role == "slicer" and payload["filesize"] == f.stat().st_size
+    assert payload["md5"] == hashlib.md5(f.read_bytes()).hexdigest()
+
+
+def test_send_uses_the_short_message_on_a_kobra_s1(tmp_path, monkeypatch):
+    link = SendLink(model=("20025", "Kobra S1"))
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: link)
+    monkeypatch.setattr(lan, "upload_job", lambda url, path, timeout=300.0: path.name)
+    out = lan.send_job("192.168.1.84", _job_3mf(tmp_path, model="Anycubic Kobra S1"), None, confirm=True)
+    (_, _, payload, role), = [s for s in link.sent if s[1] == "start"]
+    assert out["started"] is True and role == "web"
+    assert not {"url", "md5", "filesize"} & payload.keys()
+
+
+@pytest.mark.parametrize("states, started", [(("printing", "done"), True), (("printing", "stoped"), False), (("done",), False)])
+def test_a_late_report_on_the_last_job_does_not_hide_the_start(tmp_path, monkeypatch, states, started):
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: SendLink(start_states=states))
+    monkeypatch.setattr(lan, "upload_job", lambda url, path, timeout=300.0: path.name)
+    assert lan.send_job("192.168.1.84", _job_3mf(tmp_path), None, confirm=True)["started"] is started
 
 
 def test_send_refuses_a_busy_printer_and_the_wrong_model(tmp_path, monkeypatch):
@@ -108,12 +142,16 @@ def test_send_refuses_a_busy_printer_and_the_wrong_model(tmp_path, monkeypatch):
         lan.send_job("192.168.1.84", _job_3mf(tmp_path, model="Anycubic Kobra S1"), None, confirm=True)
 
 
-def test_send_retries_on_the_slicer_topic_only_when_the_message_was_invalid(tmp_path, monkeypatch):
-    link = SendLink(start_states=("failed",), code=10110)
+@pytest.mark.parametrize("model, name, tries", [
+    ("20030", "Kobra X", [("slicer", True), ("web", False)]), ("20025", "Kobra S1", [("web", False), ("slicer", False)])])
+@pytest.mark.parametrize("code", [10110, 10301])
+def test_send_tries_again_only_when_the_message_was_invalid(tmp_path, monkeypatch, model, name, tries, code):
+    link = SendLink(start_states=("failed",), code=code, model=(model, name))
     monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: link)
     monkeypatch.setattr(lan, "upload_job", lambda url, path, timeout=300.0: path.name)
-    out = lan.send_job("192.168.1.84", _job_3mf(tmp_path), None, confirm=True)
-    assert out["started"] is False and [s[3] for s in link.sent if s[1] == "start"] == ["web", "slicer"]
+    out = lan.send_job("192.168.1.84", _job_3mf(tmp_path, model=f"Anycubic {name}"), None, confirm=True)
+    sent = [(role, "filesize" in payload) for _, action, payload, role in link.sent if action == "start"]
+    assert out["started"] is False and sent == (tries if code == 10110 else tries[:1])
 
 
 def test_select_presets_rewrites_only_the_selection(fake_install, monkeypatch):
