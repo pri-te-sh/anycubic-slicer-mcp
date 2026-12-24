@@ -96,6 +96,7 @@ A Kobra X runs either in LAN mode or on Anycubic Cloud, not both: with LAN mode 
 - `printer_camera_snapshot` takes a photo with the built-in camera so the agent can look at the bed.
 - `send_print` uploads a sliced `.gcode.3mf` and starts it. First it shows what will happen: the file's time and weight, which slot each filament comes from, and whether the printer is idle and is the model the file was sliced for. It refuses a filament that doesn't match the slot's material.
 - `control_print` pauses, resumes or stops the current print.
+- `dry_filament` starts or stops the dryer of an ACE unit, at the temperature and for the time you choose.
 
 **Anycubic Cloud** (LAN mode off, so the phone app keeps working). Anycubic doesn't publish a cloud API, so the server goes through the slicer window, which is already signed in to your account. The server never sees your login.
 
@@ -257,6 +258,7 @@ uv tool uninstall anycubic-slicer-mcp
 | | `printer_camera_snapshot` | One photo from the printer's camera (needs ffmpeg) |
 | | `send_print` | Uploads a sliced file and starts it, after you confirm |
 | | `control_print` | Pause, resume or stop the current print, after you confirm |
+| | `dry_filament` | Start or stop the dryer of an ACE unit, after you confirm |
 | Printer (Anycubic Cloud) | `cloud_printer_status` | The printer's state and job, read from the slicer window's Workbench |
 | | `print_from_slicer` | Starts the plate open in the slicer window through its Start Print dialog, after you confirm |
 | Slicer window (macOS) | `restart_slicer` | Reopens the window with chosen presets selected and a file open |
@@ -302,7 +304,7 @@ Not yet. It drives Anycubic Slicer Next, which is built on OrcaSlicer. Support f
 Not for slicing. The server runs the slicer in the background, using the printer, process and filament you last picked in the app, so open the app once to choose them. The cloud printer tools and the window tools do need it open.
 
 **Does it send anything to my printer?**
-Only when you say so. `send_print` (LAN mode) and `print_from_slicer` (Anycubic Cloud) start a print, and `control_print` pauses, resumes or stops one. Each shows you what it will do first and acts only after you confirm in the chat. Everything else reads.
+Only when you say so. `send_print` (LAN mode) and `print_from_slicer` (Anycubic Cloud) start a print, `control_print` pauses, resumes or stops one, and `dry_filament` runs the dryer of an ACE unit. Each shows you what it will do first and acts only after you confirm in the chat. Everything else reads.
 
 **Does it work with Anycubic Cloud and the phone app?**
 Yes, through the slicer window: keep LAN mode off, stay signed in to the slicer, and use `cloud_printer_status` and `print_from_slicer`. That part works on macOS for now. The LAN tools are faster and don't need the window, but LAN mode switches the cloud and the phone app's remote control off.

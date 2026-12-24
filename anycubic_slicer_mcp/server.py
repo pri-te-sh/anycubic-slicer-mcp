@@ -45,13 +45,13 @@ Anycubic Slicer Next, headless. Typical flows:
 - Live printer, two ways. The Kobra X family runs either in LAN mode or on Anycubic Cloud, never both; ask the user
   which if unsure (find_printers finds nothing when LAN mode is off).
   LAN mode: find_printers → printer_status (state, job, temperatures, errors with their meaning, loaded slots) →
-  printer_camera_snapshot. control_print pauses, resumes or stops a print. send_print uploads and starts a file.
+  printer_camera_snapshot. control_print pauses, resumes or stops a print. dry_filament runs an ACE unit's dryer. send_print uploads and starts a file.
   Cloud (LAN mode off, the phone app keeps working): everything goes through the slicer window, which is signed in
   to the user's account. cloud_printer_status reads its Workbench screen; print_from_slicer starts the plate open in
   the window through its Start Print dialog. Pause/stop on cloud: slicer_click on the Workbench's Pause or End,
   which needs confirm.
   Use them to triage a failed or paused print together with diagnose_print.
-- Anything that starts, pauses, resumes or stops a print (send_print, print_from_slicer, control_print, slicer_click
+- Anything that starts, pauses, resumes or stops a print (send_print, print_from_slicer, control_print, dry_filament, slicer_click
   with confirm): call it without confirm first, tell the user exactly what will happen and ask them to check the bed
   when starting one, and only confirm after an explicit yes in this conversation. Never on your own initiative.
 - Send a print: slice → preview_gcode → show the user → LAN: send_print. Cloud: restart_slicer with open_path and the
@@ -62,7 +62,7 @@ Anycubic Slicer Next, headless. Typical flows:
   its text (macOS, needs the user's Accessibility permission). Use them when the user wants to see or do something
   in the window itself.
 Never claim a print is safe without the user checking the preview. Nothing reaches a printer except send_print,
-control_print, the camera start/stop of printer_camera_snapshot, print_from_slicer and confirmed slicer_click
+control_print, dry_filament, the camera start/stop of printer_camera_snapshot, print_from_slicer and confirmed slicer_click
 presses, each as described above.
 """
 
@@ -941,6 +941,30 @@ def control_print(
     filament is fixed."""
     h = lan.resolve_host(host)
     return lan.control(h, action.strip().lower(), bool(confirm))
+
+
+@mcp.tool(title="Dry filament in the ACE unit",
+          annotations=_ann("Dry filament in the ACE unit", destructive=True, idempotent=False, open_world=True))
+@threaded
+@_lan
+def dry_filament(
+    action: Annotated[str, Field(description="'start' or 'stop'.")],
+    temperature_c: Annotated[int, Field(description="Target temperature: 35 to 55 on an ACE Pro, up to 65 on an ACE 2 Pro. About 45 for PLA, 55 for PETG. Ignored for stop.")] = 45,
+    hours: Annotated[float, Field(description="How long to dry, 0.5 to 24 hours. Ignored for stop.")] = 4,
+    box: Annotated[int | None, Field(description="Which ACE unit, as numbered by printer_status. Only needed with more than one.")] = None,
+    confirm: Annotated[bool, Field(description="False (default) only previews what would happen. Set True only after the user has said yes in this conversation.")] = False,
+    host: PrinterHost = None,
+) -> dict:
+    """Start or stop the filament dryer of an ACE unit over LAN mode, after the user confirms.
+
+    Use it when prints come out stringy or the humidity in printer_status is high. Call it first without confirm: it
+    reads the unit's temperature, humidity and loaded materials and returns what would happen. It heats every spool in
+    the unit, so pick a temperature that suits the most delicate one. On an explicit yes call again with confirm=True;
+    it waits for the unit to report the new state. Progress shows up in printer_status. Not for the Kobra X's built-in
+    unit, which has no dryer."""
+    _bounded("hours", hours, 0.5, 24)
+    h = lan.resolve_host(host)
+    return lan.dry(h, action.strip().lower(), temperature_c, hours, box, bool(confirm))
 
 
 @mcp.tool(title="Send a print to the printer",

@@ -732,6 +732,87 @@ def control(host: str, action: str, confirm: bool) -> dict:
         return result
 
 
+# ------------------------------------------------------------------ filament dryer
+DRY_MIN_C = 35
+DRY_MAX_C = {40001: 55, 40002: 65}  # ACE Pro, ACE 2 Pro; anything else gets the lower limit
+PLA_CAUTION_C = 55
+
+
+def dry(host: str, action: str, temperature_c: int, hours: float, box: int | None, confirm: bool) -> dict:
+    """Start or stop the dryer of an ACE unit, only with confirm=True. Without it, return what would happen."""
+    if action not in ("start", "stop"):
+        raise PrinterError("action must be 'start' or 'stop'.")
+    with open_link(host) as link:
+        st = State(link.c.model_id)
+
+        def read(pred, seconds: float) -> bool:
+            n = len(link.messages)
+            link.send("multiColorBox", "getInfo")
+
+            def check(msgs) -> bool:
+                for topic, msg in list(msgs[n:]):
+                    st.feed(topic, msg)
+                return pred()
+
+            return link.wait_for(check, seconds)
+
+        read(lambda: bool(st.boxes), 8.0)
+        dryers = {i: b for i, b in st.boxes.items() if isinstance(i, int) and i >= 0}  # the Kobra X's own unit is -1
+        if not dryers:
+            raise PrinterError("No ACE unit with a dryer answered. The Kobra X's built-in colour unit has none.")
+        if box is None and len(dryers) > 1:
+            raise PrinterError(f"This printer has {len(dryers)} ACE units; pass box ({', '.join(map(str, sorted(dryers)))}).")
+        bid = next(iter(dryers)) if box is None else box
+        if bid not in dryers:
+            raise PrinterError(f"There's no ACE unit {bid}; this printer has {', '.join(map(str, sorted(dryers)))}.")
+
+        def drying() -> dict:
+            d = st.boxes[bid].get("drying_status")
+            return d if isinstance(d, dict) else {}
+
+        def view() -> dict:
+            b, d = st.boxes[bid], drying()
+            out = {"box": bid, "temperature_c": b.get("temp"), "humidity_pct": b.get("humidity") or None,
+                   "drying": bool(d.get("status"))}
+            if d.get("status"):
+                out |= {"target_c": d.get("target_temp"), "remaining_min": d.get("remain_time")}
+            return {k: v for k, v in out.items() if v is not None}
+
+        start = action == "start"
+        top = DRY_MAX_C.get(dryers[bid].get("model_id"), min(DRY_MAX_C.values()))
+        if start and not DRY_MIN_C <= temperature_c <= top:
+            raise PrinterError(f"This ACE unit dries between {DRY_MIN_C} and {top} °C.")
+        if not start and not drying().get("status"):
+            return {"done": False, "reason": "The dryer is already off.", "ace": view()}
+        loaded = sorted({str(s["type"]) for s in dryers[bid].get("slots", {}).values() if s.get("type")})
+        notes = []
+        if start and temperature_c > PLA_CAUTION_C and any(m.upper().startswith("PLA") for m in loaded):
+            notes.append(f"PLA is loaded and starts to soften around {PLA_CAUTION_C} °C; 45 °C is the usual setting for it.")
+        minutes = round(hours * 60)
+        if not confirm:
+            return {"done": False, "confirm_required": True, "ace": view(), "loaded": loaded, "notes": notes,
+                    "will": (f"heat ACE unit {bid} to {temperature_c} °C for {minutes} minutes, with every spool in it"
+                             if start else f"turn off the dryer of ACE unit {bid}"),
+                    "next": f"Ask the user to confirm, then call dry_filament(action='{action}', ..., confirm=True)."}
+        n = len(link.messages)
+        link.send("multiColorBox", "setDry", {"multi_color_box": [{"id": bid, "drying_status": {
+            "status": 1 if start else 0, "target_temp": temperature_c if start else 0,
+            "duration": minutes if start else 0, "remain_time": None}}]})
+        ok = False
+        for _ in range(6):  # the unit takes a moment to act, so ask again until its own state agrees
+            ok = read(lambda: bool(drying().get("status")) == start, 3.0)
+            if ok:
+                break
+        fresh = State(link.c.model_id)
+        for topic, msg in list(link.messages[n:]):
+            fresh.feed(topic, msg)
+        result = {"done": ok, "action": action, "ace": view(), "notes": notes,
+                  "errors": sorted(fresh.errors.values(), key=lambda e: e["code"])}
+        if not ok:
+            result["notes"] = [*notes, "The ACE unit didn't confirm. Check printer_status before trying again."]
+        return result
+
+
 # ------------------------------------------------------------------ camera
 def ffmpeg_path() -> str | None:
     return os.environ.get("ANYCUBIC_MCP_FFMPEG") or shutil.which("ffmpeg")

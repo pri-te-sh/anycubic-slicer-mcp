@@ -48,7 +48,7 @@
    "name": "Does it send anything to my printer?",
    "acceptedAnswer": {
     "@type": "Answer",
-    "text": "Only when you say so. send_print (LAN mode) and print_from_slicer (Anycubic Cloud) start a print, and control_print pauses, resumes or stops one. Each shows you what it will do first and acts only after you say yes in the chat. Everything else only reads."
+    "text": "Only when you say so. send_print (LAN mode) and print_from_slicer (Anycubic Cloud) start a print, control_print pauses, resumes or stops one, and dry_filament runs the dryer of an ACE unit. Each shows you what it will do first and acts only after you say yes in the chat. Everything else only reads."
    }
   },
   {
@@ -931,7 +931,7 @@ slots     PLA, PLA, PLA, PETG</pre></div>
   <div class="wrap">
     <div class="section-head reveal">
       <p class="kicker">Reference</p>
-      <h2 id="tools-h">All 35 tools.</h2>
+      <h2 id="tools-h">All 36 tools.</h2>
       <p>Your agent sees these with full descriptions. You never need to call them yourself, but it helps to know what's there.</p>
     </div>
     <div class="toolgroups">
@@ -978,6 +978,7 @@ slots     PLA, PLA, PLA, PETG</pre></div>
         <dt>printer_camera_snapshot</dt><dd>One photo from the printer's camera. Needs ffmpeg.</dd>
         <dt>send_print</dt><dd>Uploads a sliced .gcode.3mf and starts it, after a preview and your yes.</dd>
         <dt>control_print</dt><dd>Pause, resume or stop the current print, after a preview and your yes.</dd>
+        <dt>dry_filament</dt><dd>Starts or stops the dryer of an ACE unit, after a preview and your yes.</dd>
       </dl></div>
       <div class="toolgroup reveal d1"><h3>Printer (Anycubic Cloud)</h3><dl>
         <dt>cloud_printer_status</dt><dd>State, job, progress, temperatures, fan and slots, read from the slicer window's Workbench, plus a camera picture of the bed if you ask.</dd>
@@ -1087,7 +1088,7 @@ slots     PLA, PLA, PLA, PETG</pre></div>
   <div class="wrap narrow">
     <div class="section-head reveal"><h2 id="faq-h">Questions.</h2></div>
     <div class="reveal">
-      <details><summary>Does it send anything to my printer?</summary><p>Only when you say so. <code>send_print</code> (LAN mode) and <code>print_from_slicer</code> (Anycubic Cloud) start a print, and <code>control_print</code> pauses, resumes or stops one. Each shows you what it will do first and acts only after you say yes in the chat. Everything else only reads.</p></details>
+      <details><summary>Does it send anything to my printer?</summary><p>Only when you say so. <code>send_print</code> (LAN mode) and <code>print_from_slicer</code> (Anycubic Cloud) start a print, <code>control_print</code> pauses, resumes or stops one, and <code>dry_filament</code> runs the dryer of an ACE unit. Each shows you what it will do first and acts only after you say yes in the chat. Everything else only reads.</p></details>
       <details><summary>Can an AI agent slice STL files for my Anycubic printer?</summary><p>Yes. Point your agent at an STL, 3MF, OBJ or STEP file and it runs Anycubic Slicer Next on your computer with the printer, process and filament you choose. You get G-code, a printer-ready .gcode.3mf, the print time, the filament weight and pictures of the toolpaths.</p></details>
       <details><summary>Which printers does it support?</summary><p>Any printer that has a preset in Anycubic Slicer Next, because the server reads the slicer's own presets. That covers the Kobra X, Kobra S1, Kobra 4, Kobra 3, Kobra 2 and Kobra 1 families (see <a href="#printers">the full list</a>). It has been tested end to end on a Kobra X with a 0.4 mm nozzle. If you run it on another model, a <a href="https://github.com/pri-te-sh/anycubic-slicer-mcp/issues/new?template=printer_report.yml">printer report</a> helps a lot.</p></details>
       <details><summary>Which file formats does it accept?</summary><p>STL, 3MF, OBJ and STEP models, or a whole folder or .zip of them for a multi-part project. It writes standard G-code and a .gcode.3mf you can send to the printer or open in the slicer.</p></details>

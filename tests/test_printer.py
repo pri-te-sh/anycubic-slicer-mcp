@@ -218,3 +218,66 @@ def test_printer_host_is_remembered_without_secrets(tmp_path, monkeypatch):
 def test_request_urls_are_not_logged():
     import logging
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+class DryLink(FakeLink):
+    """A Kobra S1 with ACE units that obey setDry (or ignore it)."""
+
+    def __init__(self, boxes=((0, 40002),), obeys=True):
+        super().__init__([])
+        self.obeys = obeys
+        self.boxes = [{"id": i, "model_id": m, "temp": 27, "humidity": 49, "loaded_slot": -1,
+                       "drying_status": {"status": 0, "target_temp": 0, "duration": 0, "remain_time": 0},
+                       "slots": [{"index": 0, "type": "PLA", "color": [0, 0, 0], "status": 5}]} for i, m in boxes]
+
+    def send(self, type_, action, data=None):
+        super().send(type_, action, data)
+        if action == "setDry" and self.obeys:
+            want = data["multi_color_box"][0]
+            box = next(b for b in self.boxes if b["id"] == want["id"])
+            box["drying_status"] = {**want["drying_status"], "remain_time": want["drying_status"]["duration"]}
+        if action == "getInfo":
+            self.messages.append((T + "/multiColorBox/report", {"type": "multiColorBox", "action": "getInfo", "code": 200,
+                                                                "data": {"multi_color_box": json.loads(json.dumps(self.boxes))}}))
+
+    def commands(self):
+        return [s[2]["multi_color_box"][0] for s in self.sent if s[1] == "setDry"]
+
+
+def test_dryer_previews_then_starts_and_stops(monkeypatch):
+    link = DryLink()
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: link)
+    pre = lan.dry("192.168.1.84", "start", 45, 4, None, confirm=False)
+    assert pre["done"] is False and pre["confirm_required"] and pre["loaded"] == ["PLA"] and "45 °C for 240 min" in pre["will"]
+    assert not link.commands()
+    on = lan.dry("192.168.1.84", "start", 45, 4, None, confirm=True)
+    assert on["done"] is True and on["ace"]["drying"] is True and on["ace"]["target_c"] == 45 and on["ace"]["remaining_min"] == 240
+    assert link.commands() == [{"id": 0, "drying_status": {"status": 1, "target_temp": 45, "duration": 240, "remain_time": None}}]
+    off = lan.dry("192.168.1.84", "stop", 45, 4, None, confirm=True)
+    assert off["done"] is True and off["ace"]["drying"] is False and link.commands()[-1]["drying_status"]["status"] == 0
+    again = lan.dry("192.168.1.84", "stop", 45, 4, None, confirm=True)
+    assert again["done"] is False and "already off" in again["reason"] and len(link.commands()) == 2
+
+
+def test_dryer_limits_follow_the_unit_and_the_filament(monkeypatch):
+    link = DryLink(boxes=((0, 40001), (1, 40002)))
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: link)
+    with pytest.raises(lan.PrinterError, match="2 ACE units"):
+        lan.dry("192.168.1.84", "start", 45, 4, None, confirm=True)
+    with pytest.raises(lan.PrinterError, match="35 and 55"):
+        lan.dry("192.168.1.84", "start", 60, 4, 0, confirm=True)
+    with pytest.raises(lan.PrinterError, match="35 and 65"):
+        lan.dry("192.168.1.84", "start", 70, 4, 1, confirm=True)
+    with pytest.raises(lan.PrinterError, match="no ACE unit 5"):
+        lan.dry("192.168.1.84", "start", 45, 4, 5, confirm=True)
+    assert "soften" in lan.dry("192.168.1.84", "start", 60, 4, 1, confirm=False)["notes"][0]
+    assert not link.commands()
+
+
+def test_dryer_needs_an_ace_unit_and_reports_silence(monkeypatch):
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: DryLink(boxes=((-1, 40002),)))  # Kobra X built-in unit
+    with pytest.raises(lan.PrinterError, match="No ACE unit"):
+        lan.dry("192.168.1.84", "start", 45, 4, None, confirm=True)
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: DryLink(obeys=False))
+    out = lan.dry("192.168.1.84", "start", 45, 4, None, confirm=True)
+    assert out["done"] is False and "didn't confirm" in out["notes"][-1]
