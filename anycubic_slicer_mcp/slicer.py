@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -80,6 +81,40 @@ def scan_3mf(path: Path) -> None:
                         raise ValueError(f"{path.name} runs a post-processing script after slicing; refusing.")
     except zipfile.BadZipFile as exc:
         raise ValueError(f"{path.name} isn't a valid 3MF file.") from exc
+
+
+_PLATE_SETTINGS = "Metadata/model_settings.config"
+_XML_METADATA = re.compile(rb"""<metadata\s(?:[^>"']|"[^"]*"|'[^']*')*>""")
+_PLATE_NAME_KEY = re.compile(rb"""\skey\s*=\s*["']plater_name["']""")
+_XML_VALUE = re.compile(rb"""(\svalue\s*=\s*)("[^"]+"|'[^']+')""")
+
+
+def without_plate_names(path: Path, work: Path) -> Path:
+    """A copy of a 3MF project with blank plate names, or the file itself when no plate has a name.
+
+    The headless slicer crashes on a named plate: it tries to draw the name, which needs the window.
+    """
+    def blank(tag: re.Match) -> bytes:
+        return _XML_VALUE.sub(rb'\1""', tag[0]) if _PLATE_NAME_KEY.search(tag[0]) else tag[0]
+
+    with zipfile.ZipFile(path) as src:
+        if _PLATE_SETTINGS not in src.namelist():
+            return path
+        before = src.read(_PLATE_SETTINGS)
+        after = _XML_METADATA.sub(blank, before)
+        if after == before:
+            return path
+        copy = Path(tempfile.mkdtemp(prefix="unnamed_", dir=work)) / path.name
+        with zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as dst:
+            for info in src.infolist():
+                if info.filename == _PLATE_SETTINGS:
+                    dst.writestr(info.filename, after)
+                    continue
+                entry = zipfile.ZipInfo(info.filename, info.date_time)
+                entry.compress_type, entry.file_size = info.compress_type, info.file_size
+                with src.open(info) as fin, dst.open(entry, "w") as fout:
+                    shutil.copyfileobj(fin, fout, 1024 * 1024)
+    return copy
 
 
 # ------------------------------------------------------------------ request/result
@@ -187,7 +222,7 @@ class Slicer:
         proc = self._run(["--export-stl", "--outputdir", str(out), str(model)], work, 300)
         stls = sorted(out.glob("*.stl"))
         if proc.returncode != 0 or not stls:
-            raise SliceError(f"Couldn't convert {model.name} to STL: {_tail(proc)}")
+            raise SliceError(f"Couldn't convert {model.name} to STL: {_failure(proc)}")
         return stls[0]
 
     def prepare_models(self, req: SliceRequest, work: Path) -> list[Path]:
@@ -216,7 +251,11 @@ class Slicer:
             if req.copies > 200:
                 raise ValueError("copies must be 200 or fewer")
             paths = [p for p in paths for _ in range(req.copies)]
-        return paths
+        if req.object_filaments and any(p.suffix.lower() == ".3mf" for p in paths):
+            raise ValueError("object_filaments can't be used with a 3MF project, which already says which filament each "
+                             "part uses. Leave it out, or change the assignment in the slicer and save the project.")
+        unnamed = {p: without_plate_names(p, work) for p in set(paths) if p.suffix.lower() == ".3mf"}
+        return [unnamed.get(p, p) for p in paths]
 
     def slice(self, req: SliceRequest) -> dict[str, Any]:
         t0 = time.time()
@@ -256,7 +295,7 @@ class Slicer:
             gcodes = sorted(outdir.glob("plate_*.gcode"), key=lambda p: int(re.findall(r"\d+", p.stem)[0]))
             three_mf = outdir / f"{name}.gcode.3mf"
             if proc.returncode != 0 or not gcodes:
-                raise SliceError(f"Slicing failed (exit {proc.returncode}): {_tail(proc)}")
+                raise SliceError(f"Slicing failed: {_failure(proc)}")
             info = read_slice_info(three_mf) if three_mf.exists() else {}
             plates = []
             for g in gcodes:
@@ -321,6 +360,24 @@ def read_slice_info(three_mf: Path) -> dict[int, dict[str, Any]]:
 def _safe_name(name: str) -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     return cleaned[:100] or "model"
+
+
+def _failure(proc: subprocess.CompletedProcess) -> str:
+    """Why a run failed, telling a crash of the slicer apart from an error it reported."""
+    code = proc.returncode
+    if code < 0:  # macOS and Linux: killed by a signal
+        try:
+            reason = signal.Signals(-code).name
+        except ValueError:
+            reason = f"signal {-code}"
+    elif code >= 0xC0000000:  # Windows: an exception code such as 0xC0000005, unless it's a small negative exit code
+        reason = f"0x{code:08X}" if code < 0xFFFFFF00 else None
+    else:
+        reason = None
+    if reason:
+        return (f"Anycubic Slicer Next itself crashed ({reason}, exit {code}), so its messages may not say why. "
+                f"Check that the file slices in the slicer window. Last messages: {_tail(proc)}")
+    return f"exit {code}: {_tail(proc)}"
 
 
 def _tail(proc: subprocess.CompletedProcess, n: int = 8) -> str:

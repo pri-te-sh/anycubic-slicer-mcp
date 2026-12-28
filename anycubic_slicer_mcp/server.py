@@ -294,7 +294,7 @@ def slice_model(
     rotation_deg: Annotated[dict | None, Field(description="Rotation in degrees applied before slicing, e.g. {'x': 90, 'y': 0, 'z': 0}.")] = None,
     scale: Annotated[float | None, Field(description="Uniform scale factor, e.g. 25.4 for a model exported in inches. 0.01 to 100.")] = None,
     copies: Annotated[int, Field(description="Copies of each model on the plate, 1 to 200.")] = 1,
-    object_filaments: Annotated[list[int] | None, Field(description="Multi-colour: filament slot (1-based) for each model, in order, e.g. [1, 2].")] = None,
+    object_filaments: Annotated[list[int] | None, Field(description="Multi-colour: filament slot (1-based) for each model, in order, e.g. [1, 2]. Not for 3MF projects, which keep their own.")] = None,
     filament_colours: Annotated[list[str] | None, Field(description="Multi-colour: '#RRGGBB' for each filament slot, matching the loaded spools.")] = None,
     bed_type: Annotated[str | None, Field(description="Plate type, e.g. 'Textured PEI Plate', 'Smooth PEI Plate', 'Cool Plate'. Default: the selected plate.")] = None,
     timeout_s: Annotated[int, Field(description="Give up after this many seconds, 30 to 7200.")] = 900,
@@ -765,7 +765,7 @@ def make_calibration_print(
 def optimize_multicolor(
     models: Annotated[list[str], Field(description="Model paths, one per colour part, in the same order as object_filaments.")],
     filaments: Annotated[list[str], Field(description="Filament preset for each slot, e.g. two entries for a two-colour print.")],
-    object_filaments: Annotated[list[int], Field(description="Filament slot (1-based) for each model, e.g. [1, 2].")],
+    object_filaments: Annotated[list[int], Field(description="Filament slot (1-based) for each model, e.g. [1, 2]. Not for 3MF projects.")],
     filament_colours: Annotated[list[str] | None, Field(description="'#RRGGBB' for each slot; colour order affects how much is flushed.")] = None,
     printer: Printer = None,
     process: Process = None,
