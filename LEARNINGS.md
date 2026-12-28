@@ -20,6 +20,8 @@ Notes from building and running anycubic-slicer-mcp against a real Kobra X (firm
 
 **The window's selection lives in `anycubic_presets[0]`** in `AnycubicSlicerNext.conf`: machine, process, `;`-separated filaments and colours. It can be set while the slicer is closed, since the slicer rewrites the file on exit. The file round-trips exactly as `json.dumps(indent=4) + "\n"`. It also holds an encrypted `anycubic_cloud` section, so never print it.
 
+**A plate with a name crashes the headless slicer.** On a 3MF whose `plater_name` in `Metadata/model_settings.config` isn't empty, the command line dies with SIGSEGV in `PartPlate::generate_plate_name_texture`, because it tries to draw the name without a window. The same file slices in the window. We slice a temporary copy with blank names. The command line also refuses `--load-filament-ids` for any 3MF (exit 254).
+
 ## Reading what the slicer and the window tell you
 
 **The window's time isn't the file's time.** For the same G-code, the Preview tab showed 7 h 31 m, while the file's own Normal-mode estimate (the `M73 ... NormalR` line, in seconds) was 8 h 56 m. Opening a plain `.gcode` shows the file's estimate. Compare like with like.

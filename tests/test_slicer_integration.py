@@ -1,5 +1,7 @@
 """Real slices against an installed Anycubic Slicer Next. Skipped when the slicer isn't installed (e.g. CI)."""
 import json
+import re
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -108,3 +110,28 @@ def test_slice_with_a_filament_made_from_scratch(slicer, tmp_path):
                                                     process=defaults["process"], filaments=["Test scratch filament"], output_dir=str(tmp_path / "out")))
     gcode = Path(r["plates"][0]["gcode"]).read_text(encoding="utf-8", errors="replace")
     assert '; filament_settings_id = "Test scratch filament"' in gcode
+
+
+def test_slice_a_project_with_a_named_plate(slicer, tmp_path):
+    """The headless slicer crashes on a named plate, so names are left out of the copy it gets (issue 6)."""
+    chosen = slicer.choose(None, None, None)
+    chosen["filaments"] = chosen["filaments"][:1]
+    cfg, _ = slicer.configs(chosen, None)
+    for name, preset in (("machine", cfg["machine"]), ("process", cfg["process"]), ("filament", cfg["filament"][0])):
+        (tmp_path / f"{name}.json").write_text(json.dumps(preset), encoding="utf-8")
+    cube = calibration.box(0, 0, 0, 20, 20, 5).save_stl(tmp_path / "cube.stl")
+    slicer._run(["--arrange", "1", "--load-settings", "machine.json;process.json", "--load-filaments", "filament.json",
+                 "--export-3mf", "plain.3mf", "--outputdir", str(tmp_path), str(cube)], tmp_path, 120)
+    named = tmp_path / "named.3mf"
+    with zipfile.ZipFile(tmp_path / "plain.3mf") as src, zipfile.ZipFile(named, "w", zipfile.ZIP_DEFLATED) as dst:
+        for entry in src.namelist():
+            data = src.read(entry)
+            if entry == "Metadata/model_settings.config":
+                data, n = re.subn(rb'(key="plater_name" value=)""', rb'\1"Plate A"', data)
+                assert n == 1
+            dst.writestr(entry, data)
+    before = named.read_bytes()
+    r = slicer.slice(SliceRequest(models=[str(named)], filaments=chosen["filaments"], plate=1, arrange=False,
+                                  output_dir=str(tmp_path / "out")))
+    assert r["ok"] and r["plates"][0]["total_filament_g"] > 0
+    assert named.read_bytes() == before

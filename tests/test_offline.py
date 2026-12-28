@@ -1,5 +1,6 @@
 """Tests that need no slicer install: presets, settings safety, geometry, G-code, planning, doctor, materials."""
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from anycubic_slicer_mcp.inventory import Inventory
 from anycubic_slicer_mcp.mesh import euler_xyz, load_mesh, rotation, rotation_to_down
 from anycubic_slicer_mcp.presets import PresetError, flatten_for_cli
 from anycubic_slicer_mcp.settings import SettingError, SettingRouter, format_value
-from anycubic_slicer_mcp.slicer import Slicer, checked_file, scan_3mf
+from anycubic_slicer_mcp.slicer import SliceRequest, Slicer, _failure, checked_file, scan_3mf, without_plate_names
 from conftest import PRINTER
 
 # ------------------------------------------------------------------ install paths
@@ -126,6 +127,48 @@ def test_scan_3mf_accepts_the_slicers_own_gcode_metadata(tmp_path):
     scan_3mf(_3mf(tmp_path, {"Metadata/plate_1.gcode.metadata": meta}))
     with pytest.raises(ValueError):
         scan_3mf(_3mf(tmp_path, {"Metadata/plate_1.gcode.metadata": b"; post_process = /bin/sh\n; x = 0\n"}))
+
+
+def _plates(*names):
+    return ("<config>" + "".join(f'<plate><metadata key="plater_id" value="{i}"/><metadata key="plater_name" value="{n}"/>'
+                                 f'<metadata key="locked" value="false"/></plate>' for i, n in enumerate(names, 1))
+            + '<object id="2"><metadata key="name" value="plater_name"/></object></config>').encode()
+
+
+def test_plate_names_are_blanked_in_a_copy(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    other = {"3D/3dmodel.model": b"<model/>", "Metadata/layer_heights_profile.txt": b"object_id=1|0;0.2;5;0.1"}
+    p = _3mf(tmp_path, {**other, "Metadata/model_settings.config": _plates("Стол 1", "", "a > b &quot;c&quot;")})
+    original = p.read_bytes()
+    copy = without_plate_names(p, work)
+    assert copy != p and copy.name == p.name and work in copy.parents
+    assert p.read_bytes() == original
+    with zipfile.ZipFile(copy) as z:
+        assert z.testzip() is None
+        assert z.read("Metadata/model_settings.config") == _plates("", "", "")
+        assert {n: z.read(n) for n in other} == other
+
+
+def test_projects_without_plate_names_are_used_as_they_are(tmp_path):
+    for entries in ({"3D/3dmodel.model": b"<model/>"}, {"Metadata/model_settings.config": _plates("", "")}):
+        p = _3mf(tmp_path, entries)
+        assert without_plate_names(p, tmp_path) == p
+
+
+def test_object_filaments_are_refused_for_a_3mf(lib, fake_install, tmp_path):
+    p = _3mf(tmp_path, {"3D/3dmodel.model": b"<model/>"})
+    with pytest.raises(ValueError, match="object_filaments"):
+        Slicer(fake_install, lib).prepare_models(SliceRequest(models=[str(p)], object_filaments=[1]), tmp_path)
+
+
+def test_a_crash_is_told_apart_from_an_error():
+    def why(code):
+        return _failure(subprocess.CompletedProcess([], code, "", "[error] something failed"))
+    assert "crashed (SIGSEGV, exit -11)" in why(-11) and "something failed" in why(-11)
+    assert "crashed (0xC0000005" in why(0xC0000005)
+    for code in (254, 0xFFFFFFCD):  # 0xFFFFFFCD: how Windows shows the slicer's own exit code -51
+        assert "crashed" not in why(code) and f"exit {code}" in why(code)
 
 
 def test_user_presets_are_written_so_the_window_lists_them(lib, fake_install):
