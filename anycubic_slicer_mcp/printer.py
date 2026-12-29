@@ -838,7 +838,8 @@ def dry(host: str, action: str, temperature_c: int, hours: float, box: int | Non
             "duration": minutes if start else 0, "remain_time": None}}]})
         ok = False
         for _ in range(6):  # the unit takes a moment to act, so ask again until its own state agrees
-            ok = read(lambda: bool(drying().get("status")) == start, 3.0)
+            ok = read(lambda: bool(drying().get("status")) == start
+                      and (not start or drying().get("target_temp") == temperature_c), 3.0)
             if ok:
                 break
         fresh = State(link.c.model_id)

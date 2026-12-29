@@ -335,3 +335,13 @@ def test_dryer_needs_an_ace_unit_and_reports_silence(monkeypatch):
     monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: DryLink(obeys=False))
     out = lan.dry("192.168.1.84", "start", 45, 4, None, confirm=True)
     assert out["done"] is False and "didn't confirm" in out["notes"][-1]
+
+
+def test_dryer_already_running_must_take_the_new_temperature(monkeypatch):
+    link = DryLink()
+    monkeypatch.setattr(lan, "open_link", lambda host, timeout=8.0: link)
+    assert lan.dry("192.168.1.84", "start", 45, 4, None, confirm=True)["done"] is True
+    assert lan.dry("192.168.1.84", "start", 50, 4, None, confirm=True)["ace"]["target_c"] == 50
+    link.obeys = False
+    out = lan.dry("192.168.1.84", "start", 60, 4, None, confirm=True)
+    assert out["done"] is False and out["ace"]["target_c"] == 50 and "didn't confirm" in out["notes"][-1]
